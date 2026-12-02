@@ -1,0 +1,103 @@
+
+name: AppForge - Build IPA and APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'BuildInput/**'
+      - '.github/workflows/build-native.yml'
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Check Android project
+        run: |
+          test -f BuildInput/Android/settings.gradle.kts
+          test -f BuildInput/Android/app/build.gradle.kts
+
+      - name: Build APK
+        run: |
+          cd BuildInput/Android
+          gradle assembleDebug
+
+      - name: Prepare APK
+        run: |
+          mkdir -p output
+          cp BuildInput/Android/app/build/outputs/apk/debug/*.apk \
+             output/AppForge-Android.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppForge-APK
+          path: output/AppForge-Android.apk
+          retention-days: 14
+
+  build-ios:
+    name: Build iOS IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcodebuild -version
+
+      - name: Check iOS project
+        run: |
+          test -d BuildInput/iOS/GeneratedApp.xcodeproj
+
+      - name: Build iOS
+        run: |
+          xcodebuild \
+            -project BuildInput/iOS/GeneratedApp.xcodeproj \
+            -scheme GeneratedApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos \
+            -maxdepth 1 -name "*.app" | head -n 1)
+
+          test -n "$APP"
+
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+
+          cd build
+          zip -r AppForge-iOS.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppForge-IPA
+          path: build/AppForge-iOS.ipa
+          retention-days: 14
