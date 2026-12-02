@@ -1,0 +1,99 @@
+
+name: Build AppForge IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build iOS IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer || true
+          xcodebuild -version
+
+      - name: Find Xcode Project
+        id: project
+        run: |
+          PROJECT=$(find . -name "*.xcodeproj" -maxdepth 5 | head -n 1)
+          WORKSPACE=$(find . -name "*.xcworkspace" -maxdepth 5 | head -n 1)
+
+          if [ -n "$WORKSPACE" ]; then
+            echo "type=workspace" >> $GITHUB_OUTPUT
+            echo "path=$WORKSPACE" >> $GITHUB_OUTPUT
+          elif [ -n "$PROJECT" ]; then
+            echo "type=project" >> $GITHUB_OUTPUT
+            echo "path=$PROJECT" >> $GITHUB_OUTPUT
+          else
+            echo "No Xcode project or workspace found"
+            exit 1
+          fi
+
+      - name: List Schemes
+        run: |
+          if [ "${{ steps.project.outputs.type }}" = "workspace" ]; then
+            xcodebuild -list -workspace "${{ steps.project.outputs.path }}"
+          else
+            xcodebuild -list -project "${{ steps.project.outputs.path }}"
+          fi
+
+      - name: Build App
+        run: |
+          mkdir -p build
+
+          if [ "${{ steps.project.outputs.type }}" = "workspace" ]; then
+            xcodebuild \
+              -workspace "${{ steps.project.outputs.path }}" \
+              -scheme AppForge \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          else
+            xcodebuild \
+              -project "${{ steps.project.outputs.path }}" \
+              -scheme AppForge \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          fi
+
+      - name: Package Unsigned IPA
+        run: |
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos \
+            -maxdepth 1 -name "*.app" | head -n 1)
+
+          if [ -z "$APP" ]; then
+            echo "App bundle not found"
+            exit 1
+          fi
+
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -r AppForge-unsigned.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppForge-Unsigned-IPA
+          path: build/AppForge-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
